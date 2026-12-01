@@ -31,5 +31,4 @@ Reads orgs.csv, writes projects.csv with one row per project:
 
 Excel:
 ```
-=IF([@[last_tested]]="";"";MAX(0;INT(DATE(2026;11;30)+TIME(23;0;0)-DATE(LEFT([@[last_tested]];4);MID([@[last_tested]];6;2);MID([@[last_tested]];9;2))-TIME(MID([@[last_tested]];12;2);MID([@[last_tested]];15;2);MID([@[last_tested]];18;2)))))
-```
+=IF([@[last_tested]]="","",MAX(0,INT(DATE(2026,11,30)+TIME(23,0,0)-DATE(LEFT([@[last_tested]],4),MID([@[last_tested]],6,2),MID([@[last_tested]],9,2))-TIME(MID([@[last_tested]],12,2),MID([@[last_tested]],15,2),MID([@[last_tested]],18,2)))))```
