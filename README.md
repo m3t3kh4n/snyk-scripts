@@ -26,9 +26,16 @@ List projects
 ./2-projects.sh
 ```
 
-Reads orgs.csv, writes projects.csv with one row per project:
+Reads orgs.csv, writes projects.csv with one row per project
 
 
 Excel:
 ```
-=IF([@[last_tested]]="","",MAX(0,INT(DATE(2026,11,30)+TIME(23,0,0)-DATE(LEFT([@[last_tested]],4),MID([@[last_tested]],6,2),MID([@[last_tested]],9,2))-TIME(MID([@[last_tested]],12,2),MID([@[last_tested]],15,2),MID([@[last_tested]],18,2)))))```
+=IF([@[last_tested]]="","",MAX(0,INT(DATE(2026,11,30)+TIME(23,0,0)-DATE(LEFT([@[last_tested]],4),MID([@[last_tested]],6,2),MID([@[last_tested]],9,2))-TIME(MID([@[last_tested]],12,2),MID([@[last_tested]],15,2),MID([@[last_tested]],18,2)))))
+```
+
+Change branch:
+```
+curl -sS -X PATCH -H "Authorization: token $SNYK_TOKEN" -H "Content-Type: application/vnd.api+json" "$SNYK_API/rest/orgs/<org id>/projects/<project id>?version=2025-11-05" -d '{"data":{"id":"<project id>","type":"project","attributes":{"target_reference":"main"}}}'
+```
+
