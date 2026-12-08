@@ -227,19 +227,9 @@ class Snyk:
     def projects(self, org_id: str) -> list[dict]:
         return list(self._pages(f"/rest/orgs/{org_id}/projects", **{"meta.latest_issue_counts": "true"}))
 
-    def last_tested(self, org_id: str) -> dict:
-        """project id -> lastTestedDate from the v1 API; empty when that API is unavailable"""
-        try:
-            data, _ = self.http.get(f"{self.api}/v1/org/{org_id}/projects", method="POST", body=b"{}")
-        except Exception as e:  # noqa: BLE001  v1 is deprecated; the REST timestamp is the fallback
-            log.warning("v1 lastTestedDate unavailable for org %s (%s); using REST issue-count timestamps", org_id, e)
-            return {}
-        return {p["id"]: p.get("lastTestedDate") for p in data.get("projects", [])}
-
-
 # --------------------------------------------------------------------------- analysis
 
-def project_record(org_id: str, org_name: str, p: dict, targets: dict, tested: dict) -> dict:
+def project_record(org_id: str, org_name: str, p: dict, targets: dict) -> dict:
     a, m = p.get("attributes", {}), p.get("meta", {}) or {}
     c = m.get("latest_issue_counts") or {}
     tid = ((p.get("relationships") or {}).get("target") or {}).get("data", {}).get("id")
@@ -250,7 +240,8 @@ def project_record(org_id: str, org_name: str, p: dict, targets: dict, tested: d
         "origin": a.get("origin", ""), "status": a.get("status", ""),
         "branch": a.get("target_reference") or "", "target_file": a.get("target_file") or "",
         "target": t.get("url") or t.get("display_name") or "",
-        "last_tested": tested.get(p["id"]) or c.get("updated_at") or m.get("cli_monitored_at") or a.get("created") or "",
+        # no last-test field in the REST API: the issue-count timestamp moves on every completed test that changed counts
+        "last_tested": c.get("updated_at") or m.get("cli_monitored_at") or a.get("created") or "",
         "critical": c.get("critical", 0), "high": c.get("high", 0), "medium": c.get("medium", 0), "low": c.get("low", 0),
     }
 
@@ -402,7 +393,10 @@ def write_summary(path: Path, repos_rows, projects, findings, args, now):
     lines = [f"# Snyk / GitLab audit, {now.date()}", "",
              f"GitLab group `{args.gitlab_group}`: {len(repos_rows)} repositories. "
              f"Snyk: {len(projects)} projects in {len(orgs)} orgs. Stale after {args.stale_days} days; "
-             f"allowed branches: {', '.join(sorted(args.allowed))}.", "",
+             f"allowed branches: {', '.join(sorted(args.allowed))}.", ""]
+    if args.skipped_orgs:
+        lines += [f"Orgs skipped because the token is not a member: {', '.join(args.skipped_orgs)}.", ""]
+    lines += [
              "## Repositories", "", "| status | repositories |", "|---|---|"]
     lines += [f"| {k} | {v} |" for k, v in sorted(status.items())]
     lines += ["", "## Findings", "", "| type | severity | count | action |", "|---|---|---|---|"]
@@ -465,13 +459,20 @@ def main(argv=None) -> int:
         log.info("GitLab: %d repositories under %s", len(repos), args.gitlab_group)
 
         orgs = [(o, None) for o in args.snyk_org] or cached(cache, "snyk_orgs", lambda: snyk.orgs(args.snyk_group))
-        projects = []
+        projects, skipped = [], []
         for org_id, org_name in orgs:
-            org_name = org_name or snyk.org_name(org_id)
-            raw = cached(cache, f"snyk_{org_id}", lambda: {"targets": snyk.targets(org_id), "projects": snyk.projects(org_id),
-                                                           "tested": snyk.last_tested(org_id)})
-            projects += [project_record(org_id, org_name, p, raw["targets"], raw["tested"]) for p in raw["projects"]]
+            try:
+                org_name = org_name or snyk.org_name(org_id)
+                raw = cached(cache, f"snyk_{org_id}", lambda: {"targets": snyk.targets(org_id), "projects": snyk.projects(org_id)})
+            except urllib.error.HTTPError as e:
+                if e.code not in (403, 404):
+                    raise
+                skipped.append(org_name or org_id)
+                log.warning("Snyk: skipping org %s, token is not a member (%s)", org_name or org_id, e.code)
+                continue
+            projects += [project_record(org_id, org_name, p, raw["targets"]) for p in raw["projects"]]
             log.info("Snyk: %s, %d projects", org_name, len(raw["projects"]))
+        args.skipped_orgs = skipped
 
         linked = link_projects(repos, projects)
         refs = sorted(refs_to_fetch(repos, linked))
